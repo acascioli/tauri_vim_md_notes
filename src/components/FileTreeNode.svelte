@@ -75,12 +75,12 @@
   }
 
   button:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--btn-bg-hover);
   }
 
   button.selected {
-    background: rgba(56, 139, 253, 0.18);
-    outline: 1px solid rgba(56, 139, 253, 0.35);
+    background: var(--selected-bg);
+    outline: 1px solid var(--focus);
   }
 
   .caret {

@@ -1,11 +1,21 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
 
-  import { cursorLine, livePreview, previewHtml, vimMode } from "../stores.js";
+  import { chooseWorkspace, cursorLine, livePreview, previewHtml, vimMode } from "../stores.js";
 
   let contentEl: HTMLDivElement;
   let lastRenderedHtml = "";
   let lastLine = -1;
+
+  function focusEditor() {
+    document.querySelector<HTMLElement>(".cm-content")?.focus();
+  }
+
+  function focusExplorer() {
+    document
+      .querySelector<HTMLElement>('[aria-label="Workspace file explorer tree"]')
+      ?.focus();
+  }
 
   function findClosestLineElement(line: number) {
     if (!contentEl) return null;
@@ -79,6 +89,25 @@
     }
   }
 
+  function onKeydown(event: KeyboardEvent) {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      void chooseWorkspace();
+      return;
+    }
+    if (!event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "ArrowLeft" || event.key.toLowerCase() === "h") {
+      event.preventDefault();
+      focusEditor();
+    } else if (event.key === "ArrowRight" || event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      focusExplorer();
+    } else if (event.key === "ArrowUp" || event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      focusEditor();
+    }
+  }
+
   onMount(() => {
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
@@ -103,7 +132,16 @@
   }
 </script>
 
-<section class="preview">
+<section class="preview" aria-label="Markdown preview">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="focus"
+    tabindex="0"
+    role="region"
+    aria-label="Markdown preview content"
+    on:keydown={onKeydown}
+  >
   <div class="preview-header">
     <div class="title">Preview</div>
     <div class="hint">
@@ -116,6 +154,7 @@
   <div class="content" bind:this={contentEl}>
     {@html $previewHtml}
   </div>
+  </div>
 </section>
 
 <style>
@@ -124,9 +163,23 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-left: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0f1218;
-    color: #e6edf3;
+    border-left: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    outline: none;
+  }
+
+  .focus:focus {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .focus {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    outline: none;
   }
 
   .preview-header {
@@ -135,7 +188,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 10px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border);
   }
 
   .title {
@@ -147,7 +200,7 @@
 
   .hint {
     font-size: 12px;
-    color: rgba(230, 237, 243, 0.7);
+    color: var(--muted2);
     white-space: nowrap;
   }
 
@@ -155,6 +208,15 @@
     padding: 14px 16px;
     overflow: auto;
     min-height: 0;
+  }
+
+  /* Persistent Study underline from markdown: `^^underlined^^` */
+  .content :global(.study-underline) {
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 59, 48, 0.9);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 2px;
+    text-decoration-skip-ink: none;
   }
 
   .content :global(h1),
@@ -175,7 +237,7 @@
   }
 
   .content :global(pre) {
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--code-bg);
     padding: 12px;
     border-radius: 10px;
     overflow: auto;
@@ -195,9 +257,9 @@
   }
 
   .content :global(.codeblock-copy) {
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.06);
-    color: #e6edf3;
+    border: 1px solid var(--pill-border);
+    background: var(--btn-bg);
+    color: var(--text);
     border-radius: 10px;
     padding: 6px 10px;
     font-size: 12px;
@@ -205,7 +267,7 @@
   }
 
   .content :global(.codeblock-copy:hover:not(:disabled)) {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--btn-bg-hover);
   }
 
   .content :global(.codeblock-copy:disabled) {
@@ -215,15 +277,15 @@
 
   .content :global(.codeblock-lang) {
     font-size: 12px;
-    color: rgba(230, 237, 243, 0.68);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted2);
+    border: 1px solid var(--pill-border);
+    background: var(--pill-bg);
     padding: 4px 8px;
     border-radius: 999px;
   }
 
   .content :global(.active-line) {
-    outline: 2px solid rgba(56, 139, 253, 0.35);
+    outline: 2px solid var(--focus);
     outline-offset: 4px;
     border-radius: 8px;
     scroll-margin-top: 18px;
@@ -231,13 +293,13 @@
   }
 
   .content :global(a) {
-    color: #58a6ff;
+    color: var(--link);
   }
 
   .content :global(blockquote) {
-    border-left: 3px solid rgba(56, 139, 253, 0.5);
+    border-left: 3px solid var(--focus);
     padding-left: 12px;
     margin: 0.8em 0;
-    color: rgba(230, 237, 243, 0.82);
+    color: var(--muted);
   }
 </style>

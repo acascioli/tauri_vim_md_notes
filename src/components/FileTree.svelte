@@ -3,6 +3,7 @@
 
   import FileTreeNode from "./FileTreeNode.svelte";
   import {
+    chooseWorkspace,
     createInWorkspace,
     fileTree,
     openFile,
@@ -16,9 +17,22 @@
   let rootEl: HTMLElement;
   let createInputEl: HTMLInputElement;
 
+  type TreeNode =
+    | {
+        type: "dir";
+        name: string;
+        path: string;
+        relativePath: string;
+        children: TreeNode[];
+      }
+    | { type: "file"; name: string; path: string; relativePath: string };
+
+  type FlatNode = { node: TreeNode; depth: number; parentPath: string | null };
+
   let expandedDirs = new Set<string>();
   let isCreating = false;
   let createValue = "";
+  let visibleNodes: FlatNode[] = [];
 
   function toggleExpanded(path: string) {
     const next = new Set(expandedDirs);
@@ -27,7 +41,11 @@
     expandedDirs = next;
   }
 
-  async function activateNode(node: any) {
+  function focusEditor() {
+    document.querySelector<HTMLElement>(".cm-content")?.focus();
+  }
+
+  async function activateNode(node: TreeNode) {
     if (!node) return;
     await selectNode(node);
 
@@ -36,6 +54,7 @@
       return;
     }
     await openFile(node.path);
+    focusEditor();
   }
 
   async function beginCreate() {
@@ -57,13 +76,133 @@
     await createInWorkspace(value);
   }
 
+  async function setSelectionByIndex(nextIndex: number) {
+    const bounded = Math.max(0, Math.min(visibleNodes.length - 1, nextIndex));
+    const entry = visibleNodes[bounded];
+    if (!entry) return;
+    await selectNode(entry.node);
+  }
+
+  function currentIndex() {
+    if (visibleNodes.length === 0) return -1;
+    if (!$selectedPath) return 0;
+    const idx = visibleNodes.findIndex((v) => v.node.path === $selectedPath);
+    return idx === -1 ? 0 : idx;
+  }
+
+  function parentPathForSelected() {
+    const idx = currentIndex();
+    if (idx === -1) return null;
+    return visibleNodes[idx]?.parentPath ?? null;
+  }
+
   function onSidebarKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
+
+    if (event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === "ArrowRight" || event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        focusEditor();
+        return;
+      }
+      if (event.key === "ArrowLeft" || event.key.toLowerCase() === "h") {
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        document.querySelector<HTMLElement>('[aria-label="Markdown preview content"]')?.focus();
+        return;
+      }
+      if (event.key === "ArrowUp" || event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        focusEditor();
+        return;
+      }
+    }
+
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      void chooseWorkspace();
+      return;
+    }
 
     if (isCreating) {
       if (event.key === "Escape") {
         event.preventDefault();
         isCreating = false;
+      }
+      return;
+    }
+
+    if (event.key === "ArrowDown" || event.key.toLowerCase() === "j") {
+      event.preventDefault();
+      const idx = currentIndex();
+      void setSelectionByIndex(idx + 1);
+      return;
+    }
+
+    if (event.key === "ArrowUp" || event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      const idx = currentIndex();
+      void setSelectionByIndex(idx - 1);
+      return;
+    }
+
+    if (event.key === "ArrowRight" || event.key.toLowerCase() === "l") {
+      const idx = currentIndex();
+      const entry = idx === -1 ? null : visibleNodes[idx];
+      const node = entry?.node;
+      if (!node) return;
+      event.preventDefault();
+
+      if (node.type === "dir") {
+        if (!expandedDirs.has(node.path)) {
+          toggleExpanded(node.path);
+          return;
+        }
+        if (node.children.length > 0) {
+          const nextIdx = visibleNodes.findIndex((v) => v.node.path === node.children[0]?.path);
+          if (nextIdx !== -1) void setSelectionByIndex(nextIdx);
+        }
+        return;
+      }
+
+      void openFile(node.path).then(() => focusEditor());
+      return;
+    }
+
+    if (event.key === "ArrowLeft" || event.key.toLowerCase() === "h") {
+      const idx = currentIndex();
+      const entry = idx === -1 ? null : visibleNodes[idx];
+      const node = entry?.node;
+      if (!node) return;
+      event.preventDefault();
+
+      if (node.type === "dir" && expandedDirs.has(node.path)) {
+        toggleExpanded(node.path);
+        return;
+      }
+
+      const parentPath = entry?.parentPath ?? parentPathForSelected();
+      if (parentPath) {
+        const parentIdx = visibleNodes.findIndex((v) => v.node.path === parentPath);
+        if (parentIdx !== -1) void setSelectionByIndex(parentIdx);
+      }
+      return;
+    }
+
+    if (event.key === "Enter") {
+      const idx = currentIndex();
+      const entry = idx === -1 ? null : visibleNodes[idx];
+      const node = entry?.node;
+      if (!node) return;
+      event.preventDefault();
+
+      if (node.type === "dir") {
+        toggleExpanded(node.path);
+      } else {
+        void openFile(node.path).then(() => focusEditor());
       }
       return;
     }
@@ -89,6 +228,34 @@
     if (!expandedDirs.has($fileTree.path)) {
       expandedDirs = new Set([...expandedDirs, $fileTree.path]);
     }
+  }
+
+  $: if ($fileTree && !$selectedPath) {
+    void selectNode($fileTree as unknown as TreeNode);
+  }
+
+  $: if ($fileTree) {
+    const list: FlatNode[] = [];
+    const walk = (node: TreeNode, depth: number, parentPath: string | null) => {
+      list.push({ node, depth, parentPath });
+      if (node.type !== "dir") return;
+      if (!expandedDirs.has(node.path)) return;
+      for (const child of node.children) {
+        walk(child, depth + 1, node.path);
+      }
+    };
+    walk($fileTree as TreeNode, 0, null);
+    visibleNodes = list;
+  } else {
+    visibleNodes = [];
+  }
+
+  $: if ($selectedPath && rootEl) {
+    queueMicrotask(() => {
+      rootEl
+        ?.querySelector<HTMLElement>("button.selected")
+        ?.scrollIntoView({ block: "nearest" });
+    });
   }
 </script>
 
@@ -163,15 +330,15 @@
   .sidebar {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0f1218;
-    color: #e6edf3;
+    border-right: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
     overflow: hidden;
     outline: none;
   }
 
   .focus:focus {
-    outline: 2px solid rgba(56, 139, 253, 0.35);
+    outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
 
@@ -184,7 +351,7 @@
 
   .sidebar-header {
     padding: 12px 12px 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border);
   }
 
   .title {
@@ -205,23 +372,23 @@
 
   .toolbar {
     padding: 8px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border);
     display: flex;
     gap: 8px;
   }
 
   .create {
     padding: 10px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border);
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 8px;
   }
 
   input {
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.04);
-    color: #e6edf3;
+    border: 1px solid var(--pill-border);
+    background: var(--pill-bg);
+    color: var(--text);
     border-radius: 10px;
     padding: 8px 10px;
     font-size: 13px;
@@ -229,8 +396,8 @@
   }
 
   input:focus {
-    border-color: rgba(56, 139, 253, 0.55);
-    box-shadow: 0 0 0 3px rgba(56, 139, 253, 0.18);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-ring);
   }
 
   button {
@@ -239,26 +406,27 @@
     padding: 8px 12px;
     font-size: 13px;
     cursor: pointer;
-    color: #e6edf3;
-    background: rgba(255, 255, 255, 0.07);
+    color: var(--text);
+    background: var(--btn-bg);
   }
 
   button.ghost:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--btn-bg-hover);
   }
 
   button.primary {
-    background: #238636;
+    background: var(--primary);
+    color: #fff;
   }
 
   button.primary:hover {
-    background: #2ea043;
+    background: var(--primary-hover);
   }
 
   .empty {
     padding: 12px;
     font-size: 13px;
-    color: rgba(230, 237, 243, 0.72);
+    color: var(--muted);
   }
 
   .tree {

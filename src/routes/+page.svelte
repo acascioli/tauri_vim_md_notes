@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onMount } from "svelte";
 
   import Editor from "../components/Editor.svelte";
   import FileTree from "../components/FileTree.svelte";
@@ -8,6 +8,8 @@
   import {
     chooseWorkspace,
     currentFilePath,
+    currentFileLabel,
+    currentFileName,
     isBusy,
     livePreview,
     refreshFileTree,
@@ -15,54 +17,14 @@
     saveCurrentFile,
     saveAsCurrentFile,
     sidebarOpen,
+    toggleTheme,
+    themeMode,
     statusMessage,
-    toggleSidebar,
-    vimMode,
     workspacePath,
   } from "../stores.js";
 
   onMount(() => {
     void restoreLastWorkspace();
-
-    let leaderArmed = false;
-    let leaderTimer: number | undefined;
-
-    const onKeyDown = async (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-
-      // Don't interfere with normal typing in insert mode.
-      if ($vimMode === "insert") return;
-
-      if (event.key === " ") {
-        leaderArmed = true;
-        if (leaderTimer) window.clearTimeout(leaderTimer);
-        leaderTimer = window.setTimeout(() => {
-          leaderArmed = false;
-        }, 900);
-        event.preventDefault();
-        return;
-      }
-
-      if (leaderArmed && event.key.toLowerCase() === "e") {
-        leaderArmed = false;
-        event.preventDefault();
-        toggleSidebar();
-        await tick();
-        if ($sidebarOpen) {
-          document
-            .querySelector<HTMLElement>('[aria-label="Workspace file explorer tree"]')
-            ?.focus();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-    onDestroy(() => window.removeEventListener("keydown", onKeyDown, true));
   });
 </script>
 
@@ -77,7 +39,9 @@
           <span class="pill dim">No workspace</span>
         {/if}
         {#if $currentFilePath}
-          <span class="pill" title={$currentFilePath}>File open</span>
+          <span class="pill" title={$currentFilePath}>
+            {$currentFileName ?? "File open"}
+          </span>
         {/if}
       </div>
     </div>
@@ -100,6 +64,9 @@
         title="Toggle live preview"
       >
         {$livePreview ? "Live preview: on" : "Live preview: off"}
+      </button>
+      <button class="ghost" on:click={() => toggleTheme()} disabled={$isBusy} title="Toggle theme">
+        Theme: {$themeMode === "system" ? "System" : $themeMode === "dark" ? "Dark" : "Light"}
       </button>
       <button
         class="primary"
@@ -136,7 +103,9 @@
         </div>
       {:else}
         <div class="panes">
-          <Editor />
+          {#key $currentFilePath}
+            <Editor />
+          {/key}
           <Preview />
         </div>
       {/if}
@@ -152,14 +121,14 @@
 <style>
   :global(body) {
     margin: 0;
-    background: #0b0f14;
+    background: var(--bg);
   }
 
   .app {
     height: 100vh;
     display: grid;
     grid-template-rows: auto 1fr auto;
-    color: #e6edf3;
+    color: var(--text);
     font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica,
       Arial, "Apple Color Emoji", "Segoe UI Emoji";
   }
@@ -170,8 +139,8 @@
     justify-content: space-between;
     gap: 12px;
     padding: 10px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0f1218;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
   }
 
   .left {
@@ -198,8 +167,8 @@
     font-size: 12px;
     padding: 3px 8px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--pill-border);
+    background: var(--pill-bg);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -221,20 +190,21 @@
     padding: 8px 12px;
     font-size: 13px;
     cursor: pointer;
-    color: #e6edf3;
-    background: rgba(255, 255, 255, 0.07);
+    color: var(--text);
+    background: var(--btn-bg);
   }
 
   button.ghost:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--btn-bg-hover);
   }
 
   button.primary {
-    background: #238636;
+    background: var(--primary);
+    color: #fff;
   }
 
   button.primary:hover:not(:disabled) {
-    background: #2ea043;
+    background: var(--primary-hover);
   }
 
   button:disabled {
@@ -258,6 +228,7 @@
   }
 
   .main {
+    grid-column: 2;
     min-width: 0;
     min-height: 0;
   }
@@ -283,7 +254,7 @@
 
   .welcome p {
     margin: 10px 0;
-    color: rgba(230, 237, 243, 0.78);
+    color: var(--muted);
     line-height: 1.5;
   }
 
@@ -298,10 +269,10 @@
     justify-content: space-between;
     gap: 12px;
     padding: 8px 12px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0f1218;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
     font-size: 12px;
-    color: rgba(230, 237, 243, 0.75);
+    color: var(--muted);
   }
 
   .message {
