@@ -4,7 +4,7 @@
 
   import { Compartment, EditorState } from "@codemirror/state";
   import { drawSelection, EditorView, keymap } from "@codemirror/view";
-  import { defaultKeymap, redo } from "@codemirror/commands";
+  import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
   import { markdown } from "@codemirror/lang-markdown";
   import { languages } from "@codemirror/language-data";
   import { oneDark } from "@codemirror/theme-one-dark";
@@ -170,6 +170,7 @@
         markdown({ codeLanguages: languages }),
         drawSelection(),
         EditorView.lineWrapping,
+        history(),
         vim(),
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.docChanged) {
@@ -187,6 +188,23 @@
           }
         }),
         keymap.of([
+          // Vim undo/redo (normal mode): align with NeoVim muscle memory.
+          {
+            key: "u",
+            run: () => {
+              if (!view) return false;
+              if (isInsertModeNow()) return false;
+              const cm = cmApi ?? getCM(view);
+              if (!cm) return false;
+              try {
+                const handled = Vim.handleKey(cm, "u", "keyboard");
+                if (handled) return true;
+              } catch {
+                // ignore
+              }
+              return undo(view);
+            },
+          },
           // Commit a persistent Study underline: wraps selection in `^^...^^`.
           {
             key: "Mod-u",
@@ -232,13 +250,16 @@
               if (!cm) return false;
               const insert = isInsertModeNow();
               try {
-                Vim.handleKey(cm, "<C-r>", "keyboard");
+                const handled = Vim.handleKey(cm, "<C-r>", "keyboard");
+                if (handled) return true;
               } catch {
                 // Fallback to CodeMirror redo if the Vim API doesn't handle it.
                 if (!insert) return redo(view);
                 // In insert mode, never allow Ctrl-r to bubble to the webview (reload).
                 return true;
               }
+              // If Vim doesn't bind Ctrl-r, still redo in normal mode and block reload in insert mode.
+              if (!insert) return redo(view);
               return true;
             },
           },
@@ -320,6 +341,7 @@
             },
           },
           ...defaultKeymap,
+          ...historyKeymap,
         ]),
       ],
     });
@@ -486,12 +508,12 @@
         <span class="dot idle"></span> Ready
       {/if}
     </div>
-    <div class="nav">
-      <span class="help">Select (v / Cmd+Shift+V) · `Cmd/Ctrl+U` underlines · `Esc` exits</span>
-      <span class="sep">·</span>
-      <span>Focus: Ctrl+←/→ (or Ctrl+H/L)</span>
-    </div>
-  </div>
+	    <div class="nav">
+	      <span class="help">Select (v / Cmd+Shift+V) · Undo (u) · Redo (Ctrl-r) · `Cmd/Ctrl+U` underlines · `Esc` exits</span>
+	      <span class="sep">·</span>
+	      <span>Focus: Ctrl+←/→ (or Ctrl+H/L)</span>
+	    </div>
+	  </div>
 
   <div class="cm" bind:this={container}></div>
 </div>
@@ -534,38 +556,44 @@
     white-space: nowrap;
   }
 
-  .subheader {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-    color: var(--muted);
-  }
+	  .subheader {
+	    display: flex;
+	    justify-content: space-between;
+	    gap: 12px;
+	    padding: 8px 12px;
+	    border-bottom: 1px solid var(--border);
+	    font-size: 12px;
+	    color: var(--muted);
+	  }
 
-  .save {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
+	  .save {
+	    display: flex;
+	    align-items: center;
+	    gap: 8px;
+	    min-width: 0;
+	    flex: 0 0 auto;
+	  }
 
-  .nav {
-    white-space: nowrap;
-    color: var(--muted2);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+	  .nav {
+	    white-space: nowrap;
+	    color: var(--muted2);
+	    display: flex;
+	    align-items: center;
+	    gap: 8px;
+	    min-width: 0;
+	    flex: 1 1 auto;
+	    justify-content: flex-end;
+	  }
 
-  .sep {
-    opacity: 0.6;
-  }
+	  .sep {
+	    opacity: 0.6;
+	  }
 
-  .help {
-    color: var(--muted2);
-  }
+	  .help {
+	    color: var(--muted2);
+	    overflow: hidden;
+	    text-overflow: ellipsis;
+	  }
 
   .dot {
     width: 8px;
