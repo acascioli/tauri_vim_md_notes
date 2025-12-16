@@ -33,6 +33,8 @@
   let isCreating = false;
   let createValue = "";
   let visibleNodes: FlatNode[] = [];
+  let parentByPath = new Map<string, string | null>();
+  let typeByPath = new Map<string, "dir" | "file">();
 
   function toggleExpanded(path: string) {
     const next = new Set(expandedDirs);
@@ -47,14 +49,13 @@
 
   async function activateNode(node: TreeNode) {
     if (!node) return;
-    await selectNode(node);
-
     if (node.type === "dir") {
+      await selectNode(node);
       toggleExpanded(node.path);
       return;
     }
-    await openFile(node.path);
-    focusEditor();
+    const opened = await openFile(node.path);
+    if (opened) focusEditor();
   }
 
   async function beginCreate() {
@@ -107,6 +108,7 @@
       }
       if (event.key === "ArrowLeft" || event.key.toLowerCase() === "h") {
         event.preventDefault();
+        document.querySelector<HTMLElement>('[aria-label="Markdown preview content"]')?.focus();
         return;
       }
       if (event.key === "ArrowDown" || event.key.toLowerCase() === "j") {
@@ -168,7 +170,9 @@
         return;
       }
 
-      void openFile(node.path).then(() => focusEditor());
+      void openFile(node.path).then((opened) => {
+        if (opened) focusEditor();
+      });
       return;
     }
 
@@ -202,7 +206,9 @@
       if (node.type === "dir") {
         toggleExpanded(node.path);
       } else {
-        void openFile(node.path).then(() => focusEditor());
+        void openFile(node.path).then((opened) => {
+          if (opened) focusEditor();
+        });
       }
       return;
     }
@@ -223,11 +229,34 @@
     onDestroy(() => unsubscribe());
   });
 
+  function indexTree(root: TreeNode) {
+    const nextParent = new Map<string, string | null>();
+    const nextType = new Map<string, "dir" | "file">();
+
+    const walk = (node: TreeNode, parent: string | null) => {
+      nextParent.set(node.path, parent);
+      nextType.set(node.path, node.type);
+      if (node.type !== "dir") return;
+      for (const child of node.children) walk(child, node.path);
+    };
+
+    walk(root, null);
+    parentByPath = nextParent;
+    typeByPath = nextType;
+  }
+
   $: if ($fileTree?.path) {
     // Ensure the workspace root is always expanded.
     if (!expandedDirs.has($fileTree.path)) {
       expandedDirs = new Set([...expandedDirs, $fileTree.path]);
     }
+  }
+
+  $: if ($fileTree) {
+    indexTree($fileTree as unknown as TreeNode);
+  } else {
+    parentByPath = new Map<string, string | null>();
+    typeByPath = new Map<string, "dir" | "file">();
   }
 
   $: if ($fileTree && !$selectedPath) {
@@ -248,6 +277,29 @@
     visibleNodes = list;
   } else {
     visibleNodes = [];
+  }
+
+  $: if ($selectedPath && parentByPath.size > 0) {
+    const next = new Set(expandedDirs);
+    let changed = false;
+
+    if (typeByPath.get($selectedPath) === "dir" && !next.has($selectedPath)) {
+      next.add($selectedPath);
+      changed = true;
+    }
+
+    let current: string | null = $selectedPath;
+    for (let i = 0; i < 200; i++) {
+      const parentPath: string | null = current ? parentByPath.get(current) ?? null : null;
+      if (!parentPath) break;
+      if (!next.has(parentPath)) {
+        next.add(parentPath);
+        changed = true;
+      }
+      current = parentPath;
+    }
+
+    if (changed) expandedDirs = next;
   }
 
   $: if ($selectedPath && rootEl) {

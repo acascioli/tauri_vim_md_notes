@@ -1,6 +1,6 @@
 import { derived, get, writable } from "svelte/store";
 import { Store } from "@tauri-apps/plugin-store";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import {
   exists,
   mkdir,
@@ -71,7 +71,8 @@ const originalFence = md.renderer.rules.fence ?? fallbackFence;
  * We keep `html: false` and render underline as a safe `<span>` with a CSS class.
  * This makes underline persistent because it lives in the markdown source itself.
  */
-md.inline.ruler.before("emphasis", "study_underline", (state, silent) => {
+/** @type {(state: any, silent: boolean) => boolean} */
+const studyUnderlineRule = (state, silent) => {
   const start = state.pos;
   const src = state.src;
   if (src.charCodeAt(start) !== 0x5e /* ^ */ || src.charCodeAt(start + 1) !== 0x5e /* ^ */) {
@@ -85,6 +86,7 @@ md.inline.ruler.before("emphasis", "study_underline", (state, silent) => {
   if (silent) return true;
 
   const content = src.slice(start + 2, end);
+  /** @type {any[]} */
   const inner = [];
   md.inline.parse(content, md, state.env, inner);
 
@@ -94,7 +96,9 @@ md.inline.ruler.before("emphasis", "study_underline", (state, silent) => {
 
   state.pos = end + 2;
   return true;
-});
+};
+
+md.inline.ruler.before("emphasis", "study_underline", studyUnderlineRule);
 
 /**
  * @param {any[]} tokens
@@ -173,10 +177,20 @@ export const selectedPath = writable(/** @type {string | null} */ (null));
 export const selectedDirPath = writable(/** @type {string | null} */ (null));
 export const currentFilePath = writable(/** @type {string | null} */ (null));
 export const editorContent = writable("");
+export const savedContent = writable("");
 export const previewSource = writable("");
 export const livePreview = writable(true);
 export const vimMode = writable("normal");
 export const cursorLine = writable(1);
+export const isDirty = derived(
+  [editorContent, savedContent, currentFilePath],
+  ([$editorContent, $savedContent, $currentFilePath]) => {
+    const current = $editorContent ?? "";
+    const saved = $savedContent ?? "";
+    if (!$currentFilePath) return current.length > 0;
+    return current !== saved;
+  }
+);
 export const themeMode = writable(/** @type {"system" | "light" | "dark"} */ ("system"));
 const systemTheme = writable(/** @type {"light" | "dark"} */ ("dark"));
 export const theme = derived([themeMode, systemTheme], ([$mode, $systemTheme]) =>
@@ -217,6 +231,15 @@ export const saveFeedback = writable(
 
 let saveFeedbackTimer = /** @type {number | undefined} */ (undefined);
 let openFileSeq = 0;
+
+/** @param {string} action */
+async function confirmDiscardUnsavedChanges(action) {
+  if (!get(isDirty)) return true;
+  return await confirm(`Discard unsaved changes and ${action}?`, {
+    title: "Unsaved changes",
+    kind: "warning",
+  });
+}
 
 /**
  * @param {"idle" | "saving" | "saved" | "error"} state
@@ -376,11 +399,18 @@ export async function chooseWorkspace() {
  * @param {{ persist: boolean }} options
  */
 export async function setWorkspace(path, options) {
+  const currentWs = get(workspacePath);
+  if (normalizePath(currentWs ?? "") !== normalizePath(path)) {
+    const ok = await confirmDiscardUnsavedChanges("switch workspaces");
+    if (!ok) return;
+  }
+
   workspacePath.set(path);
   selectedPath.set(path);
   selectedDirPath.set(path);
   currentFilePath.set(null);
   editorContent.set("");
+  savedContent.set("");
   previewSource.set("");
 
   if (options.persist) {
@@ -462,6 +492,12 @@ export async function refreshFileTree() {
 
 /** @param {string} filePath */
 export async function openFile(filePath) {
+  const currentPath = get(currentFilePath);
+  if (normalizePath(currentPath ?? "") !== normalizePath(filePath)) {
+    const ok = await confirmDiscardUnsavedChanges("open another file");
+    if (!ok) return false;
+  }
+
   const seq = ++openFileSeq;
   try {
     isBusy.set(true);
@@ -471,15 +507,18 @@ export async function openFile(filePath) {
     const content = await readTextFile(filePath);
     if (seq !== openFileSeq) return;
     editorContent.set(content);
+    savedContent.set(content);
     previewSource.set(content);
     currentFilePath.set(filePath);
     selectedPath.set(filePath);
     selectedDirPath.set(dirnameSync(filePath));
     statusMessage.set(`Opened: ${filePath}`);
+    return true;
   } catch (error) {
     statusMessage.set(
       `Failed to open file: ${error instanceof Error ? error.message : String(error)}`
     );
+    return false;
   } finally {
     isBusy.set(false);
   }
@@ -495,7 +534,9 @@ export async function saveCurrentFile() {
   try {
     setSaveFeedback("saving", "Saving…");
     isBusy.set(true);
-    await writeTextFile(filePath, get(editorContent));
+    const content = get(editorContent);
+    await writeTextFile(filePath, content);
+    savedContent.set(content);
     statusMessage.set(`Saved: ${filePath}`);
     setSaveFeedback("saved", "Saved");
   } catch (error) {
@@ -527,8 +568,12 @@ export async function saveAsCurrentFile() {
   try {
     setSaveFeedback("saving", "Saving…");
     isBusy.set(true);
-    await writeTextFile(filePath, get(editorContent), { create: true });
+    const content = get(editorContent);
+    await writeTextFile(filePath, content, { create: true });
+    savedContent.set(content);
     currentFilePath.set(filePath);
+    selectedPath.set(filePath);
+    selectedDirPath.set(dirnameSync(filePath));
     statusMessage.set(`Saved: ${filePath}`);
     setSaveFeedback("saved", "Saved");
     await refreshFileTree();
@@ -612,6 +657,7 @@ export async function createInWorkspace(input) {
     if (isDir) {
       await mkdir(targetPath, { recursive: true });
       statusMessage.set(`Created folder: ${targetPath}`);
+      selectedPath.set(targetPath);
       selectedDirPath.set(targetPath);
     } else {
       if (parentParts.length > 0) {

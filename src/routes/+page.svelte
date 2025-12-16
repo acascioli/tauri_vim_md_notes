@@ -11,6 +11,7 @@
     currentFileLabel,
     currentFileName,
     isBusy,
+    isDirty,
     livePreview,
     refreshFileTree,
     restoreLastWorkspace,
@@ -29,7 +30,7 @@
 </script>
 
 <main class="app">
-  <header class="topbar" data-tauri-drag-region>
+  <header class="topbar">
     <div class="left" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>Note Taking</div>
       <div class="meta" data-tauri-drag-region>
@@ -40,7 +41,7 @@
         {/if}
         {#if $currentFilePath}
           <span class="pill" title={$currentFilePath}>
-            {$currentFileName ?? "File open"}
+            {$currentFileName ?? "File open"}{#if $isDirty} *{/if}
           </span>
         {/if}
       </div>
@@ -73,7 +74,7 @@
         on:click={() => saveCurrentFile()}
         disabled={$isBusy}
       >
-        Save
+        Save{#if $isDirty}*{/if}
       </button>
       <button class="ghost" on:click={() => saveAsCurrentFile()} disabled={$isBusy}>
         Save As…

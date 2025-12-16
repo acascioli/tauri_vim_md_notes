@@ -105,6 +105,9 @@
     } else if (event.key === "ArrowUp" || event.key.toLowerCase() === "k") {
       event.preventDefault();
       focusEditor();
+    } else if (event.key === "ArrowDown" || event.key.toLowerCase() === "j") {
+      event.preventDefault();
+      focusExplorer();
     }
   }
 

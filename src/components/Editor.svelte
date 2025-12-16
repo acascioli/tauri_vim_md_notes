@@ -36,6 +36,17 @@
   let vimMode = "unknown";
   let cmApi: any | null = null;
 
+  function isInsertModeNow() {
+    if (vimMode === "insert") return true;
+    if (!view) return false;
+    const cm = cmApi ?? getCM(view);
+    const state = cm?.state?.vim;
+    if (!state) return false;
+    if (state.insertMode === true) return true;
+    if (typeof state.mode === "string" && state.mode.toLowerCase() === "insert") return true;
+    return false;
+  }
+
   // codemirror-vim uses global keymaps; configure once per bundle load.
   let didConfigureVim = false;
   function configureVimMappingsOnce() {
@@ -86,7 +97,7 @@
     const cm = cmApi ?? getCM(view);
     if (cm) {
       try {
-        Vim.handleKey(cm, "<Esc>");
+        Vim.handleKey(cm, "<Esc>", "keyboard");
       } catch {
         // ignore
       }
@@ -101,8 +112,20 @@
       ?.focus();
   }
 
+  function focusExplorerSoon(attempt = 0) {
+    const el = document.querySelector<HTMLElement>('[aria-label="Workspace file explorer tree"]');
+    if (el) {
+      el.focus();
+      return;
+    }
+    if (attempt < 12) requestAnimationFrame(() => focusExplorerSoon(attempt + 1));
+  }
+
   function focusPreview() {
-    document.querySelector<HTMLElement>('[aria-label="Markdown preview"]')?.focus();
+    (
+      document.querySelector<HTMLElement>('[aria-label="Markdown preview content"]') ??
+      document.querySelector<HTMLElement>('[aria-label="Markdown preview"]')
+    )?.focus();
   }
 
   function lightEditorTheme() {
@@ -182,7 +205,7 @@
               } catch {
                 // ignore
               }
-              Vim.handleKey(cm, "v");
+              Vim.handleKey(cm, "v", "keyboard");
               return true;
             },
           },
@@ -193,10 +216,10 @@
             key: "Enter",
             run: () => {
               if (!view) return false;
-              if (vimMode === "insert") return false;
+              if (isInsertModeNow()) return false;
               const cm = cmApi ?? getCM(view);
               if (!cm) return false;
-              Vim.handleKey(cm, "j");
+              Vim.handleKey(cm, "j", "keyboard");
               return true;
             },
           },
@@ -205,14 +228,16 @@
             key: "Ctrl-r",
             run: () => {
               if (!view) return false;
-              if (vimMode === "insert") return false;
               const cm = cmApi ?? getCM(view);
               if (!cm) return false;
+              const insert = isInsertModeNow();
               try {
-                Vim.handleKey(cm, "<C-r>");
+                Vim.handleKey(cm, "<C-r>", "keyboard");
               } catch {
                 // Fallback to CodeMirror redo if the Vim API doesn't handle it.
-                return redo(view);
+                if (!insert) return redo(view);
+                // In insert mode, never allow Ctrl-r to bubble to the webview (reload).
+                return true;
               }
               return true;
             },
@@ -318,13 +343,7 @@
       cmApi = cm;
       Vim.defineEx("Explorer", "Ex", () => {
         toggleSidebar();
-        queueMicrotask(() => {
-          if (get(sidebarOpen)) {
-            document
-              .querySelector<HTMLElement>('[aria-label="Workspace file explorer tree"]')
-              ?.focus();
-          }
-        });
+        if (get(sidebarOpen)) focusExplorerSoon();
       });
       Vim.defineEx("Workspace", "Ws", () => {
         void chooseWorkspace();
@@ -340,6 +359,19 @@
 
       // Use the vim plugin's internal event system (not DOM events).
       cm?.on?.("vim-mode-change", onVimModeChange);
+      // Sync immediately so insert/normal checks work even if the mode changed before we attached.
+      try {
+        const state = cm?.state?.vim;
+        const nextMode =
+          typeof state?.mode === "string"
+            ? state.mode
+            : state?.insertMode
+              ? "insert"
+              : "normal";
+        setVimMode(nextMode);
+      } catch {
+        // ignore
+      }
 
       onDestroy(() => {
         // `cm.off` is not typed, but exists on the emulated CM5 API.
